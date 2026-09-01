@@ -26,6 +26,7 @@ LLM Client — 支持配置文件调用本地 vLLM 或其他 OpenAI 兼容 API
 
 import json
 import os
+import sys
 from typing import Optional, Generator
 import requests
 

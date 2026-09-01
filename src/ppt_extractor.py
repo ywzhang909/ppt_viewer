@@ -19,6 +19,7 @@ PPT / 文本文件 → 幻灯片 JSON 提取器
 
 import io
 import json
+import sys
 from typing import Dict, Any, List
 
 
