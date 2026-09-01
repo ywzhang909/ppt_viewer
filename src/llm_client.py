@@ -30,7 +30,10 @@ from typing import Optional, Generator
 import requests
 
 
-DEFAULT_CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "llm_config.json")
+# 配置位于项目根目录（src/ 的上一级）
+DEFAULT_CONFIG_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "llm_config.json"
+)
 
 
 class LLMClient:

@@ -21,7 +21,8 @@
 import os
 from typing import Dict, Optional
 
-PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
+# 项目根目录（src/ 的上一级），prompts/ 与 llm_config.json 位于此目录
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROMPTS_DIR = os.path.join(PROJECT_ROOT, "prompts")
 
 # 各环节 prompt 的（文件名, 会话 state key, 说明）

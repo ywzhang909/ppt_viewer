@@ -17,7 +17,8 @@ import glob
 import json
 import statistics
 
-PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
+# 项目根目录（src/ 的上一级）
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPORTS_DIR = os.path.join(PROJECT_ROOT, "reports")
 EXTRACTED_DATA = os.path.join(PROJECT_ROOT, "extracted_ppt_data.json")
 

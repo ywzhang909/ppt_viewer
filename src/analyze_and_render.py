@@ -33,8 +33,8 @@ import os
 import sys
 import subprocess
 
-# 项目根目录
-PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
+# 项目根目录（src/ 的上一级）
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RENDER_SCRIPT = os.path.join(
     PROJECT_ROOT, "midterm-report-debate-analysis", "scripts", "render_report.py"
 )
@@ -141,13 +141,11 @@ def load_config(config_path=None):
 def get_llm_client(config_path=None):
     """获取 LLM 客户端实例"""
     try:
-        if PROJECT_ROOT not in sys.path:
-            sys.path.insert(0, PROJECT_ROOT)
-        from llm_client import LLMClient
+        from .llm_client import LLMClient
         return LLMClient(config_path=config_path or DEFAULT_CONFIG)
     except ImportError as e:
         print(f"[ERROR] 无法导入 llm_client: {e}", file=sys.stderr)
-        print("请确保 llm_client.py 在项目根目录", file=sys.stderr)
+        print("请确保 src/llm_client.py 存在", file=sys.stderr)
         sys.exit(1)
 
 

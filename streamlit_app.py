@@ -22,27 +22,27 @@ import time
 import threading
 from typing import Optional, Tuple
 
-# ---- 项目根目录与现有模块 ----
+# ---- 项目根目录（streamlit_app.py 所在目录）与 src 包 ----
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 import streamlit as st
 
-import ppt_extractor
-import prompt_config
-from llm_client import LLMClient
-from generate_md_reports import (
+from src import ppt_extractor
+from src import prompt_config
+from src.llm_client import LLMClient
+from src.generate_md_reports import (
     generate_report,
     ppt_to_text,
     extract_student_info,
 )
-from scoring_engine import (
+from src.scoring_engine import (
     apply_scoring_engine_v2,
     slides_to_sections,
     score_to_grade,
 )
-from zotero_client import (
+from src.zotero_client import (
     ZoteroClient,
     ZoteroError,
     format_zotero_refs,

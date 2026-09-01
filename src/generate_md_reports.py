@@ -15,18 +15,12 @@
 
 import json
 import os
-import sys
 import re
 import time
 
-PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
-EXTRACTED_DATA = os.path.join(PROJECT_ROOT, "extracted_ppt_data.json")
-OUTPUT_DIR = os.path.join(PROJECT_ROOT, "reports")
-
-sys.path.insert(0, PROJECT_ROOT)
-from llm_client import LLMClient
-from reference_library import select_references, format_retrieved_block
-from scoring_engine import (
+from .llm_client import LLMClient
+from .reference_library import select_references, format_retrieved_block
+from .scoring_engine import (
     apply_scoring_engine_v2,
     STRUCTURED_SCORING_PROMPT,
     infer_trl_advanced,
@@ -35,6 +29,11 @@ from scoring_engine import (
     score_to_grade,
     slides_to_sections,
 )
+
+# 项目根目录（src/ 的上一级），数据/配置在此目录下
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+EXTRACTED_DATA = os.path.join(PROJECT_ROOT, "extracted_ppt_data.json")
+OUTPUT_DIR = os.path.join(PROJECT_ROOT, "reports")
 
 # ============================================================
 # 提示词模板

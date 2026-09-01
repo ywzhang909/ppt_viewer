@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "midterm-debate-analysis"
+version = "1.0.0"
+description = "中期汇报辩论分析报告生成器：多Agent辩论分析 + 四维Rubric评分引擎 + Zotero云端文献检索"
+readme = "README.md"
+requires-python = ">=3.8"
+dependencies = [
+    "streamlit",
+    "requests",
+    "python-pptx",
+    "pdfplumber",
+]
+
+[project.scripts]
+debate-analysis = "src.generate_md_reports:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+src = ["*.json"]

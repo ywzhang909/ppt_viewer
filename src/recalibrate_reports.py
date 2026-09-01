@@ -8,22 +8,20 @@
 
 import os
 import re
-import sys
 import json
 import glob
 
-PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, PROJECT_ROOT)
-
-from scoring_engine import (
+from .scoring_engine import (
     extract_scores_from_json_or_markdown,
     calculate_dynamic_penalties,
     calibrate_scores_v2,
     _generate_calibration_section_v2,
     slides_to_sections,
 )
-from generate_md_reports import ppt_to_text
+from .generate_md_reports import ppt_to_text
 
+# 项目根目录（src/ 的上一级）
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXTRACTED_DATA = os.path.join(PROJECT_ROOT, "extracted_ppt_data.json")
 REPORTS_DIR = os.path.join(PROJECT_ROOT, "reports")
 
