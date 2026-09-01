@@ -103,8 +103,6 @@ def run_analysis(client: LLMClient, student_name: str, ppt_data: dict, opts: dic
       - retrieved_block: 外部检索文献注入块（Zotero）；None=内置库检索，""=仅 PPT 自引
       - progress_cb: 进度回调 progress_cb(label, fraction)
     """
-    import streamlit as st
-
     prev_temperature = client.temperature
     if opts.get("temperature") is not None:
         client.temperature = float(opts["temperature"])
