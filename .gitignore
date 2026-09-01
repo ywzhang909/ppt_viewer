@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# IDE / local
+.idea/
+.vscode/
+.omo/
+
+# Sensitive: local LLM API key (do NOT commit)
+llm_config.json
+
+# Input / intermediate data
+PPT/*.zip
+extracted_ppt_data.json
+
+# Root-owned files not readable by regular user
+midterm-report-debate-analysis/
