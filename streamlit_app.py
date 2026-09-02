@@ -20,7 +20,7 @@ import os
 import sys
 import time
 import threading
-from typing import Optional, Tuple
+from typing import Optional
 
 # ---- 项目根目录（streamlit_app.py 所在目录）与 src 包 ----
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -35,7 +35,6 @@ from src.llm_client import LLMClient
 from src.generate_md_reports import (
     generate_report,
     ppt_to_text,
-    extract_student_info,
 )
 from src.scoring_engine import (
     apply_scoring_engine_v2,
@@ -49,6 +48,18 @@ from src.zotero_client import (
 )
 
 DEFAULT_LLM_CONFIG = os.path.join(PROJECT_ROOT, "llm_config.json")
+
+SAMPLE_TXT = (
+    "张三 2026 中期汇报\n"
+    "课题题目：面向多模态大模型的领域检索增强研究\n\n"
+    "研究背景：大模型在垂直领域存在幻觉与知识更新滞后问题。\n"
+    "研究目标：构建轻量级领域检索增强框架，在保证通用能力的同时提升领域准确率。\n"
+    "技术路线：1) 领域知识库构建与向量化 2) 混合检索(稀疏+稠密) 3) 检索增强生成与重排序\n"
+    "当前进展：已完成知识库与检索模块，初步实验在 3 个领域基准上准确率提升约 8%。\n"
+    "下一步计划：完善重排序模块，开展消融实验与鲁棒性分析。\n"
+    "主要创新：低成本领域适配、检索与生成联合优化。\n"
+)
+SAMPLE_NAME = "示例-张三中期汇报.txt"
 
 # ============================================================
 # 页面配置
@@ -74,6 +85,19 @@ def get_client(base_url, api_key, model, max_tokens, timeout) -> LLMClient:
         temperature=0.7,
         timeout=timeout,
     )
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _cached_health(base_url: str, api_key: str, model: str) -> bool:
+    """缓存 LLM 健康检查结果（60s），避免每次交互都联网检测。
+
+    连接参数变化或点击「重新检测」（清空此缓存）时自动失效。
+    """
+    try:
+        return LLMClient(base_url=base_url or None, api_key=api_key or None,
+                         model=model or None).health_check()
+    except Exception:
+        return False
 
 
 def derive_student_name(filename: str) -> str:
@@ -171,20 +195,27 @@ with st.sidebar:
         llm_max_tokens = st.number_input("最大 tokens", min_value=1024, max_value=32768,
                                          value=int(llama_info.get("max_tokens", 8192)), step=1024)
 
-    client = None
-    ok = False
-    try:
-        client = get_client(llm_base_url, llm_api_key, llm_model, llm_max_tokens, llm_timeout)
-        with st.spinner("检测 LLM 连接..."):
-            ok = client.health_check()
-    except Exception as e:  # noqa: BLE001
-        st.error(f"LLM 客户端初始化失败: {e}")
+    client = get_client(llm_base_url, llm_api_key, llm_model, llm_max_tokens, llm_timeout)
 
-    if ok:
-        st.success("LLM 可达 ✅")
-    else:
-        st.warning("LLM 不可达 ⚠️")
-        st.caption("分析将失败。请检查上方连接参数或启动 vLLM 服务。")
+    hc1, hc2 = st.columns([3, 1])
+    with hc2:
+        recheck = st.button("🔄 重新检测", key="recheck_llm", use_container_width=True,
+                            help="连接参数变更后手动重新检测 LLM 可达性。")
+    if recheck:
+        _cached_health.clear()
+    ok = _cached_health(llm_base_url, llm_api_key, llm_model)
+    with hc1:
+        if ok:
+            st.success("LLM 可达 ✅")
+        else:
+            st.warning("LLM 不可达 ⚠️")
+
+    if not ok:
+        st.caption(
+            "无法连接 LLM，分析将失败。请核对：① Base URL（如 "
+            "http://localhost:8005/v1）；② 是否已启动 vLLM 服务；③ API Key。"
+            "确认后点击「🔄 重新检测」。"
+        )
 
     st.divider()
 
@@ -279,6 +310,15 @@ with st.sidebar:
         ),
     )
 
+    if uploaded is None and not st.session_state.get("sample_loaded"):
+        sample_btn = st.button(
+            "🧪 载入示例（体验完整流程）", key="load_sample",
+            use_container_width=True,
+            help="无需准备文件，一键载入示例中期汇报，点击「开始分析」体验完整流程。",
+        )
+        if sample_btn:
+            st.session_state["sample_loaded"] = True
+
     st.divider()
 
     # ---- 分析选项 ----
@@ -290,7 +330,7 @@ with st.sidebar:
         "🚀 开始分析",
         type="primary",
         use_container_width=True,
-        disabled=not ok or uploaded is None,
+        disabled=not ok or (uploaded is None and not st.session_state.get("sample_loaded")),
     )
 
 # 计算最终生效的 prompt（磁盘默认 + 会话上传覆盖）
@@ -301,13 +341,18 @@ effective_prompts = prompt_config.resolve_prompts(st.session_state.get("uploaded
 # ============================================================
 st.title("中期汇报辩论分析报告生成器")
 
-if uploaded is None:
+if uploaded is not None:
+    filename = uploaded.name
+    raw_bytes = uploaded.getvalue()
+elif st.session_state.get("sample_loaded"):
+    filename = SAMPLE_NAME
+    raw_bytes = SAMPLE_TXT.encode("utf-8")
+    if st.button("✖️ 退出示例模式", key="clear_sample"):
+        st.session_state["sample_loaded"] = False
+        st.rerun()
+else:
     st.info("👈 请在左侧上传 PPT(.pptx) 或其他文本文件，点击「开始分析」。")
     st.stop()
-
-# 解析上传文件
-filename = uploaded.name
-raw_bytes = uploaded.getvalue()
 
 try:
     ppt_data = ppt_extractor.extract_file(filename, raw_bytes)
@@ -324,7 +369,26 @@ with st.expander(f"📄 已提取内容预览（{ppt_data['slide_count']} 页）
 
 st.write(f"**学生姓名（推断）**: {student_name}")
 
-# ---- 启动分析 ----
+# ---- 启动分析（状态机：idle → running → done / error / cancelled）----
+analysis = st.session_state.setdefault("analysis", {"status": "idle"})
+
+STAGES = ["解析 PPT 内容", "整合文献来源", "调用 LLM 生成辩论分析报告", "应用评分引擎校准", "完成"]
+STAGE_SLOTS = {"解析 PPT 内容": 0.05, "整合文献来源": 0.15,
+               "调用 LLM 生成辩论分析报告": 0.6, "应用评分引擎校准": 0.9, "完成": 1.0}
+
+
+def render_stage_checklist(current: Optional[str]):
+    for name in STAGES:
+        if name == current:
+            st.markdown(f"### ⏳ 正在：{name}")
+        elif current is None:
+            st.markdown(f"- ○ {name}")
+        elif STAGES.index(name) < STAGES.index(current):
+            st.markdown(f"- ✅ {name}")
+        else:
+            st.markdown(f"- ○ {name}")
+
+
 if run_clicked:
     opts = {
         "temperature": temperature,
@@ -359,20 +423,11 @@ if run_clicked:
 
     result_holder: dict = {}
     done_event = threading.Event()
-
-    # 真实阶段进度：后台线程写入 holder，主线程轮询显示（Streamlit 不允许子线程调用 st.*）
-    stage_slots = {
-        "解析 PPT 内容": 0.05,
-        "整合文献来源": 0.15,
-        "调用 LLM 生成辩论分析报告": 0.6,
-        "应用评分引擎校准": 0.9,
-        "完成": 1.0,
-    }
     holder_lock = threading.Lock()
 
     def on_progress(label, frac):
         with holder_lock:
-            result_holder["stage"] = stage_slots.get(label, min(frac, 0.95))
+            result_holder["stage"] = STAGE_SLOTS.get(label, min(frac, 0.95))
             result_holder["label"] = label
 
     opts["progress_cb"] = on_progress
@@ -383,29 +438,72 @@ if run_clicked:
         daemon=True,
     )
 
-    progress = st.progress(0.0, text="准备...")
-
+    analysis.update({
+        "status": "running",
+        "thread": thread,
+        "event": done_event,
+        "holder": result_holder,
+        "lock": holder_lock,
+        "cancel": False,
+        "opts": opts,
+        "report": None,
+        "calibration": None,
+        "error": None,
+    })
     thread.start()
+    st.rerun()
 
-    while not done_event.is_set():
-        with holder_lock:
-            frac = result_holder.get("stage", 0.0)
-            label = result_holder.get("label", "准备...")
-        if frac > 0:
-            progress.progress(frac, text=label)
-        time.sleep(0.2)
+# ---- 运行中：轮询进度 + 提供「停止」按钮 ----
+if analysis["status"] == "running":
+    if analysis.get("cancel"):
+        st.info("🛑 已请求停止，正在等待当前步骤收尾...")
+    else:
+        stop = st.button("🛑 停止分析", type="secondary", key="stop_btn")
+        if stop:
+            analysis["cancel"] = True
+            st.rerun()
 
-    with holder_lock:
-        frac = result_holder.get("stage", 1.0)
-        label = result_holder.get("label", "完成")
-    progress.progress(frac or 1.0, text=label)
+    progress = st.progress(0.0, text="准备...")
+    holder = analysis["holder"]
+    lock = analysis["lock"]
 
-    if result_holder.get("error"):
-        st.error(f"分析失败: {result_holder['error']}")
+    for _ in range(6):
+        with lock:
+            frac = holder.get("stage", 0.0)
+            label = holder.get("label", "准备...")
+        progress.progress(min(frac, 0.98), text=label)
+        render_stage_checklist(label if label in STAGES else None)
+
+        if analysis["event"].is_set():
+            break
+        if analysis.get("cancel"):
+            break
+        time.sleep(0.4)
+
+    if analysis.get("cancel"):
+        analysis["status"] = "cancelled"
+        st.info("⏹ 分析已停止。可修改后重新点击「开始分析」。")
+    elif not analysis["event"].is_set():
+        st.rerun()
+    else:
+        with lock:
+            err = holder.get("error")
+            report = holder.get("report")
+            calibration = holder.get("calibration")
+        if err:
+            analysis.update({"status": "error", "error": err})
+        else:
+            analysis.update({"status": "done", "report": report, "calibration": calibration})
+        st.rerun()
+
+# ---- 已完成：渲染结果 ----
+if analysis["status"] in ("done", "error"):
+    err = analysis.get("error")
+    if err:
+        st.error(f"分析失败: {err}")
         st.stop()
-
-    report = result_holder["report"]
-    calibration = result_holder["calibration"]
+    report = analysis["report"]
+    calibration = analysis["calibration"]
 
     # ---- 评分摘要 ----
     st.subheader("🎯 评分校准摘要")
@@ -466,33 +564,55 @@ if run_clicked:
     else:
         st.markdown(report)
 
-    if opts.get("retrieved_block") and (zotero_key and not result_holder.get("error")):
+    opts = analysis["opts"]
+    if opts.get("retrieved_block") and (zotero_key and analysis["status"] == "done"):
         with st.expander("📚 本次注入的 Zotero 系统文献", expanded=False):
             st.markdown(opts["retrieved_block"])
 
     st.divider()
 
-    # ---- 下载 ----
+    # ---- 下载 / 复制 ----
     safe_name = student_name.replace(" ", "_") or "result"
-    c1, c2 = st.columns(2)
-    with c1:
-        st.download_button(
-            "⬇️ 下载 Markdown 报告",
-            data=report.encode("utf-8"),
-            file_name=f"{safe_name}_辩论分析报告.md",
-            mime="text/markdown",
-            use_container_width=True,
-        )
+    default_name = f"{safe_name}_辩论分析报告"
+    report_name = st.text_input(
+        "导出文件名（无需扩展名）", value=default_name,
+        key="report_filename", help="自定义下载文件名，扩展名自动添加。",
+    )
+    report_name = report_name.strip() or default_name
+
+    st.markdown(
+        "<span id='report-start'></span>",
+        unsafe_allow_html=True,
+    )
+    if analysis.get("copied"):
+        st.success("✅ 报告已复制到剪贴板")
+        analysis["copied"] = False
+
     html_report = (
         "<html><meta charset='utf-8'><body>"
         + report.replace("\n", "<br>")
         + "</body></html>"
     )
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        st.download_button(
+            "⬇️ 下载 Markdown 报告",
+            data=report.encode("utf-8"),
+            file_name=f"{report_name}.md",
+            mime="text/markdown",
+            use_container_width=True,
+        )
     with c2:
         st.download_button(
             "🌐 下载 HTML 报告",
             data=html_report,
-            file_name=f"{safe_name}_辩论分析报告.html",
+            file_name=f"{report_name}.html",
             mime="text/html",
             use_container_width=True,
         )
+    with c3:
+        if st.button("📋 复制报告", use_container_width=True,
+                     help="复制完整报告到剪贴板。",
+                     type="secondary"):
+            analysis["copied"] = True
+            st.write(report)

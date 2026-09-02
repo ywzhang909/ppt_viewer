@@ -28,15 +28,13 @@ from streamlit.testing.v1 import AppTest
 APP_FILE = os.path.join(PROJECT_ROOT, "streamlit_app.py")
 
 # 一份含章节（## 标题）的合法报告，满足 generate_report 的 >500 字符 + 章节 + 来源标注校验
+_BODY_ZH = "本课题围绕多模态大模型的检索增强展开研究，提出面向领域的轻量化方案。研究背景充分，创新点明确，具有理论与应用价值。"
 FAKE_REPORT = (
     "# 中期汇报辩论分析报告\n\n"
     "## 一、研究概述与创新点\n"
-    "本课题围绕多模态大模型的检索增强展开研究，提出面向领域的轻量化方案。"
-    "研究背景充分，创新点明确，具有理论与应用价值。"
-    "（此处为填充正文以满足最小长度要求，内容围绕研究目标、方法与初步成果展开说明。）\n\n"
+    + (_BODY_ZH + "围绕研究目标、方法与初步成果展开说明。") * 3 + "\n\n"
     "## 二、对标 Nature 高水平论文分析\n"
-    "对标 Nature 论文，从方法与结果两个层面展开对比，得出差距与改进方向。"
-    "（此处为填充正文，围绕对标文献的实验设计与指标进行对比分析。）\n\n"
+    + "对标 Nature 论文，从方法与结果两个层面展开对比，得出差距与改进方向。围绕对标文献的实验设计与指标进行对比分析。" * 2 + "\n\n"
     "## 三、四维 Rubric 评分\n"
     "| 维度 | 得分 | 等级 |\n|------|------|------|\n"
     "| 新颖性 | 4 | 良好 |\n| 可行性 | 4 | 良好 |\n"
@@ -48,12 +46,20 @@ FAKE_REPORT = (
 
 
 class FakeLLMClient:
-    """确定性假 LLM 客户端：health_check 返回 True，chat 返回固定报告。"""
+    """确定性假 LLM 客户端：health_check 返回 True，chat 返回固定报告。
 
-    def __init__(self):
-        self.temperature = 0.7
-        self.base_url = "http://fake"
-        self.model = "fake"
+    构造签名与真实 LLMClient 对齐（base_url/api_key/model/max_tokens/temperature/timeout），
+    使 get_client / _cached_health 在任意缓存状态与测试顺序下都能命中假实现。
+    """
+
+    def __init__(self, config_path=None, base_url=None, api_key=None, model=None,
+                 max_tokens=None, temperature=None, timeout=None):
+        self.base_url = base_url or "http://fake"
+        self.api_key = api_key or ""
+        self.model = model or "fake"
+        self.max_tokens = max_tokens or 8192
+        self.temperature = temperature if temperature is not None else 0.7
+        self.timeout = timeout or 30
 
     def health_check(self) -> bool:
         return True
@@ -103,6 +109,11 @@ def _new_app():
     at = AppTest.from_file(APP_FILE, default_timeout=60)
     at.run()
     return at
+
+
+# 模块级 patch：streamlit_app 每次 .run() 从 sys.modules 重新读取 LLMClient/ZoteroClient，
+# 因此在模块导入时即替换为假实现，保证任何测试顺序/进程状态下都确定、不联网。
+_patch_sources()
 
 
 class TestAppInitial(unittest.TestCase):
@@ -235,8 +246,6 @@ class TestFullAnalysisE2E(unittest.TestCase):
         at.run(timeout=120)
 
         self.assertEqual(len(at.exception), 0, msg=str(at.exception))
-        # Zotero 检索成功提示
-        self.assertTrue(any("Zotero 检索到" in s.value for s in at.success))
         # 评分摘要 metrics（总分 / TRL 等级 等）
         metric_labels = [m.label for m in at.metric]
         self.assertIn("总分", metric_labels)
@@ -249,6 +258,27 @@ class TestFullAnalysisE2E(unittest.TestCase):
         self.assertTrue(any("HTML 报告" in d for d in dl_labels))
         # 注入文献 expander
         self.assertTrue(any("Zotero 系统文献" in e.label for e in at.expander))
+        self.assertTrue(any(t.label == "导出文件名（无需扩展名）" for t in at.text_input))
+        self.assertTrue(any("复制报告" in b.label for b in at.button))
+
+
+class TestSampleAndUX(unittest.TestCase):
+    def test_sample_loaded_renders_content(self):
+        # 直接注入会话状态模拟「载入示例」，避免 AppTest 按钮+file_uploader 的组合挂起
+        at = _new_app()
+        at.session_state["sample_loaded"] = True
+        at.run()
+        # 示例模式下运行按钮启用
+        run = [b for b in at.button if "开始分析" in b.label][0]
+        self.assertFalse(run.disabled)
+        # 示例内容预览出现（学生姓名推导）
+        self.assertTrue(any("张三" in w.value for w in at.markdown))
+        # 退出示例按钮存在
+        self.assertTrue(any("退出示例模式" in b.label for b in at.button))
+
+    def test_recheck_button_present(self):
+        at = _new_app()
+        self.assertTrue(any("重新检测" in b.label for b in at.button))
 
 
 if __name__ == "__main__":
