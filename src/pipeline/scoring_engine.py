@@ -8,13 +8,14 @@
   3. 正确性: 多信号 TRL 推断、动态惩罚权重、LLM 评分验证
 """
 
-import re
 import json
+import re
 import statistics
 from dataclasses import dataclass, field
-from typing import List, Dict, Optional, Tuple, Any
 from enum import Enum
+from typing import Dict, List, Optional, Tuple
 
+from src.utils.logger import logger
 
 # ============================================================
 # 等级映射表
@@ -46,6 +47,7 @@ def score_to_grade(score: float) -> str:
 # TRL (Technology Readiness Level) 增强推断
 # ============================================================
 
+
 class TRLEvidence(Enum):
     LITERATURE = "literature"
     SIMULATION = "simulation"
@@ -64,24 +66,12 @@ class TRLEvaluation:
 
 
 TRL_SIGNAL_PATTERNS = {
-    TRLEvidence.LITERATURE: [
-        r"文献", r"调研", r"综述", r"review", r"survey"
-    ],
-    TRLEvidence.SIMULATION: [
-        r"仿真", r"模拟", r"计算", r"建模", r"simulation", r"RCWA"
-    ],
-    TRLEvidence.PROTOTYPE: [
-        r"原型", r"原理验证", r"proof.{0,5}concept", r"PoC"
-    ],
-    TRLEvidence.EXPERIMENT: [
-        r"实验", r"测量", r"测试", r"数据采集", r"光路搭建", r"experiment"
-    ],
-    TRLEvidence.SYSTEM_INTEGRATION: [
-        r"系统集成", r"联调", r"整机", r"系统.{0,5}搭建"
-    ],
-    TRLEvidence.FIELD_TEST: [
-        r"外场", r"实地", r"野外", r"现场", r"field.{0,5}test"
-    ],
+    TRLEvidence.LITERATURE: [r"文献", r"调研", r"综述", r"review", r"survey"],
+    TRLEvidence.SIMULATION: [r"仿真", r"模拟", r"计算", r"建模", r"simulation", r"RCWA"],
+    TRLEvidence.PROTOTYPE: [r"原型", r"原理验证", r"proof.{0,5}concept", r"PoC"],
+    TRLEvidence.EXPERIMENT: [r"实验", r"测量", r"测试", r"数据采集", r"光路搭建", r"experiment"],
+    TRLEvidence.SYSTEM_INTEGRATION: [r"系统集成", r"联调", r"整机", r"系统.{0,5}搭建"],
+    TRLEvidence.FIELD_TEST: [r"外场", r"实地", r"野外", r"现场", r"field.{0,5}test"],
 }
 
 TRL_LEVEL_MAP = {
@@ -101,10 +91,9 @@ def infer_trl_advanced(sections: List[Dict], ppt_content: str = "") -> TRLEvalua
     evidence_scores = {e: 0 for e in TRLEvidence}
     evidence_details = {e: [] for e in TRLEvidence}
 
-    all_text = " ".join([
-        " ".join(str(c) for row in section.get("rows", []) for c in row)
-        for section in sections
-    ])
+    all_text = " ".join(
+        [" ".join(str(c) for row in section.get("rows", []) for c in row) for section in sections]
+    )
     all_text += " " + ppt_content[:3000]
 
     for evidence_type, patterns in TRL_SIGNAL_PATTERNS.items():
@@ -114,9 +103,7 @@ def infer_trl_advanced(sections: List[Dict], ppt_content: str = "") -> TRLEvalua
                 evidence_scores[evidence_type] += len(matches)
                 evidence_details[evidence_type].append(f"{pattern}: {len(matches)}次")
 
-    detected_evidence = [
-        e for e, score in evidence_scores.items() if score > 0
-    ]
+    detected_evidence = [e for e, score in evidence_scores.items() if score > 0]
 
     if not detected_evidence:
         return TRLEvaluation(level=1, confidence=0.3, evidence=[], reasoning="未检测到明确证据")
@@ -124,16 +111,20 @@ def infer_trl_advanced(sections: List[Dict], ppt_content: str = "") -> TRLEvalua
     max_level = max(TRL_LEVEL_MAP.get(e, 1) for e in detected_evidence)
     primary_evidence = max(detected_evidence, key=lambda e: evidence_scores[e])
 
-    confidence = min(0.95, 0.5 + 0.1 * len(detected_evidence) + 0.05 * evidence_scores[primary_evidence])
+    confidence = min(
+        0.95, 0.5 + 0.1 * len(detected_evidence) + 0.05 * evidence_scores[primary_evidence]
+    )
     reasoning_parts = [f"主要证据: {primary_evidence.value}({evidence_scores[primary_evidence]}次)"]
     if len(detected_evidence) > 1:
-        reasoning_parts.append(f"辅助证据: {', '.join(e.value for e in detected_evidence if e != primary_evidence)}")
+        reasoning_parts.append(
+            f"辅助证据: {', '.join(e.value for e in detected_evidence if e != primary_evidence)}"
+        )
 
     return TRLEvaluation(
         level=max_level,
         confidence=confidence,
         evidence=detected_evidence,
-        reasoning="; ".join(reasoning_parts)
+        reasoning="; ".join(reasoning_parts),
     )
 
 
@@ -173,9 +164,12 @@ def slides_to_sections(slide_data: Dict) -> List[Dict]:
 
             if "自评价" in header_lower or "完成" in header_lower or "进度" in header_lower:
                 eval_col = next(
-                    (i for i, h in enumerate(header)
-                     if "自评价" in h or "完成" in h or "进度" in h),
-                    None
+                    (
+                        i
+                        for i, h in enumerate(header)
+                        if "自评价" in h or "完成" in h or "进度" in h
+                    ),
+                    None,
                 )
             else:
                 eval_col = None
@@ -189,17 +183,20 @@ def slides_to_sections(slide_data: Dict) -> List[Dict]:
                     cell = str(mapped_row[eval_col]).strip()
                     pct = SELF_EVAL_TO_PCT.get(cell)
                     if pct is not None:
-                        mapped_row[eval_col] = f"{cell} ({int(pct*100)}% 完成度)"
+                        mapped_row[eval_col] = f"{cell} ({int(pct * 100)}% 完成度)"
                 mapped_rows.append(mapped_row)
 
             if mapped_rows:
-                sections.append({
-                    "title": shape.get("name", f"slide{slide_num}"),
-                    "headers": header,
-                    "rows": mapped_rows,
-                })
+                sections.append(
+                    {
+                        "title": shape.get("name", f"slide{slide_num}"),
+                        "headers": header,
+                        "rows": mapped_rows,
+                    }
+                )
 
     return sections
+
 
 @dataclass
 class WorkItem:
@@ -245,7 +242,7 @@ def parse_completion_items(sections: List[Dict]) -> List[WorkItem]:
         "待完成": 0.0,
     }
 
-    pct_pattern = re.compile(r'(\d{1,3})%')
+    pct_pattern = re.compile(r"(\d{1,3})%")
 
     for section in sections:
         if not _is_work_item_section(section):
@@ -278,12 +275,14 @@ def parse_completion_items(sections: List[Dict]) -> List[WorkItem]:
 
             name = row[name_col] if row and name_col < len(row) else (row[0] if row else "unknown")
 
-            items.append(WorkItem(
-                name=str(name)[:50],
-                completion_pct=completion_pct,
-                status=status,
-                evidence=row_text[:100],
-            ))
+            items.append(
+                WorkItem(
+                    name=str(name)[:50],
+                    completion_pct=completion_pct,
+                    status=status,
+                    evidence=row_text[:100],
+                )
+            )
 
     return items
 
@@ -291,7 +290,6 @@ def parse_completion_items(sections: List[Dict]) -> List[WorkItem]:
 def calculate_completion_penalty(items: List[WorkItem]) -> Tuple[float, str]:
     """
     基于完成度计算可行性惩罚（公正性增强）
-    
     返回: (penalty_value, explanation)
     """
     if not items:
@@ -301,9 +299,7 @@ def calculate_completion_penalty(items: List[WorkItem]) -> Tuple[float, str]:
     if total_weight == 0:
         return 0.0, "权重总和为零"
 
-    weighted_completion = sum(
-        item.completion_pct * item.weight for item in items
-    ) / total_weight
+    weighted_completion = sum(item.completion_pct * item.weight for item in items) / total_weight
 
     incomplete_items = [item for item in items if item.completion_pct < 0.5]
     incomplete_count = len(incomplete_items)
@@ -325,10 +321,10 @@ def calculate_completion_penalty(items: List[WorkItem]) -> Tuple[float, str]:
 # 内容复杂度归一化（公正性增强）
 # ============================================================
 
+
 def calculate_content_complexity(sections: List[Dict], ppt_content: str = "") -> float:
     """
     计算内容复杂度系数，用于归一化评分
-    
     复杂度因子:
     - 表格数量
     - 数据点数量
@@ -338,15 +334,26 @@ def calculate_content_complexity(sections: List[Dict], ppt_content: str = "") ->
     row_count = sum(len(s.get("rows", [])) for s in sections)
 
     tech_terms = [
-        "仿真", "实验", "算法", "网络", "模型", "优化", "验证",
-        "超表面", "光场", "波前", "湍流", "深度学习", "神经网络"
+        "仿真",
+        "实验",
+        "算法",
+        "网络",
+        "模型",
+        "优化",
+        "验证",
+        "超表面",
+        "光场",
+        "波前",
+        "湍流",
+        "深度学习",
+        "神经网络",
     ]
     term_count = sum(ppt_content.count(term) for term in tech_terms)
     term_density = min(1.0, term_count / max(1, len(ppt_content) / 100))
 
-    complexity = 0.3 * min(1.0, table_count / 5) + \
-                 0.3 * min(1.0, row_count / 20) + \
-                 0.4 * term_density
+    complexity = (
+        0.3 * min(1.0, table_count / 5) + 0.3 * min(1.0, row_count / 20) + 0.4 * term_density
+    )
 
     return max(0.5, min(1.5, 0.8 + complexity))
 
@@ -354,6 +361,7 @@ def calculate_content_complexity(sections: List[Dict], ppt_content: str = "") ->
 # ============================================================
 # LLM 评分验证（正确性增强）
 # ============================================================
+
 
 @dataclass
 class ScoreValidation:
@@ -365,7 +373,7 @@ class ScoreValidation:
 
 def validate_and_normalize_scores(
     raw_scores: Dict[str, float],
-    role_weights: Dict[str, float] = None,
+    role_weights: Optional[Dict[str, float]] = None,
 ) -> ScoreValidation:
     """
     验证 LLM 评分的合理性并归一化
@@ -424,6 +432,7 @@ def validate_and_normalize_scores(
 # 动态惩罚配置
 # ============================================================
 
+
 @dataclass
 class DynamicPenaltyConfig:
     novelty_overlap: float = 0.0
@@ -450,22 +459,32 @@ def calculate_dynamic_penalties(
     trl_eval = infer_trl_advanced(sections, ppt_content)
     config.impact_trl_level = trl_eval.level
     config.impact_trl_coefficient = {
-        1: 0.70, 2: 0.75, 3: 0.85, 4: 0.90,
-        5: 0.95, 6: 1.00, 7: 1.00, 8: 1.00, 9: 1.00
+        1: 0.70,
+        2: 0.75,
+        3: 0.85,
+        4: 0.90,
+        5: 0.95,
+        6: 1.00,
+        7: 1.00,
+        8: 1.00,
+        9: 1.00,
     }.get(trl_eval.level, 0.85)
-    config.impact_trl_explanation = f"TRL {trl_eval.level} (置信度{trl_eval.confidence:.0%}): {trl_eval.reasoning}"
+    config.impact_trl_explanation = (
+        f"TRL {trl_eval.level} (置信度{trl_eval.confidence:.0%}): {trl_eval.reasoning}"
+    )
 
     work_items = parse_completion_items(sections)
-    config.feasibility_gap, config.feasibility_gap_explanation = calculate_completion_penalty(work_items)
+    config.feasibility_gap, config.feasibility_gap_explanation = calculate_completion_penalty(
+        work_items
+    )
 
     has_experiment = any(
-        "实验" in item.name or "测量" in item.name or "测试" in item.name
-        for item in work_items
+        "实验" in item.name or "测量" in item.name or "测试" in item.name for item in work_items
     )
-    has_simulation_only = any(
-        "仿真" in item.name or "模拟" in item.name
-        for item in work_items
-    ) and not has_experiment
+    has_simulation_only = (
+        any("仿真" in item.name or "模拟" in item.name for item in work_items)
+        and not has_experiment
+    )
 
     if has_simulation_only:
         config.experimentable_sim = -0.5
@@ -493,6 +512,7 @@ def calculate_dynamic_penalties(
 # 核心校准器
 # ============================================================
 
+
 @dataclass
 class CalibrationResult:
     raw_scores: Dict[str, float] = field(default_factory=dict)
@@ -511,7 +531,7 @@ class CalibrationResult:
 def calibrate_scores_v2(
     raw_scores: Dict[str, float],
     penalty_config: DynamicPenaltyConfig,
-    role_weights: Dict[str, float] = None,
+    role_weights: Optional[Dict[str, float]] = None,
 ) -> CalibrationResult:
     """
     v2 校准器：集成公正性、稳定性、正确性增强
@@ -551,7 +571,7 @@ def calibrate_scores_v2(
         level=penalty_config.impact_trl_level,
         confidence=0.85,
         evidence=[],
-        reasoning=penalty_config.impact_trl_explanation
+        reasoning=penalty_config.impact_trl_explanation,
     )
 
     adjusted = {}
@@ -624,6 +644,7 @@ STRUCTURED_SCORING_PROMPT = """
 # Markdown 解析（稳定性增强）
 # ============================================================
 
+
 def extract_scores_from_markdown_v2(md_content: str) -> Dict[str, float]:
     """
     v2 解析：更健壮的 Markdown 评分提取
@@ -631,9 +652,9 @@ def extract_scores_from_markdown_v2(md_content: str) -> Dict[str, float]:
     scores = {}
 
     patterns = [
-        r'\|\s*([MFE])\s*\|\s*(\d+\.?\d*)\s*/\s*10\s*\|',
-        r'\|\s*([MFE])\s*\|\s*(\d+\.?\d*)\s*\|',
-        r'([MFE])\s*[:：]\s*(\d+\.?\d*)',
+        r"\|\s*([MFE])\s*\|\s*(\d+\.?\d*)\s*/\s*10\s*\|",
+        r"\|\s*([MFE])\s*\|\s*(\d+\.?\d*)\s*\|",
+        r"([MFE])\s*[:：]\s*(\d+\.?\d*)",
     ]
 
     all_matches = []
@@ -666,7 +687,7 @@ def extract_scores_from_json_or_markdown(content: str) -> Dict[str, float]:
     """
     优先尝试 JSON 解析，回退到 Markdown 解析
     """
-    json_match = re.search(r'```(?:json)?\s*\n?(.*?)\n?```', content, re.DOTALL)
+    json_match = re.search(r"```(?:json)?\s*\n?(.*?)\n?```", content, re.DOTALL)
     if json_match:
         try:
             data = json.loads(json_match.group(1))
@@ -675,16 +696,28 @@ def extract_scores_from_json_or_markdown(content: str) -> Dict[str, float]:
                 for dim, role_scores in data["scores"].items():
                     for role, score in role_scores.items():
                         scores[f"{dim}_{role}"] = float(score)
+                logger.debug(
+                    "extract_scores_from_json_or_markdown: parsed JSON scores, count={}",
+                    len(scores),
+                )
                 return scores
-        except (json.JSONDecodeError, ValueError):
-            pass
+        except (json.JSONDecodeError, ValueError) as e:
+            logger.warning(
+                "extract_scores_from_json_or_markdown: JSON parse failed, fallback to markdown: {}",
+                e,
+            )
 
-    return extract_scores_from_markdown_v2(content)
+    scores = extract_scores_from_markdown_v2(content)
+    logger.debug(
+        "extract_scores_from_json_or_markdown: parsed markdown scores, count={}", len(scores)
+    )
+    return scores
 
 
 # ============================================================
 # 多次采样平均（稳定性增强）
 # ============================================================
+
 
 def average_multiple_samples(
     samples: List[Dict[str, float]],
@@ -692,7 +725,6 @@ def average_multiple_samples(
 ) -> Dict[str, float]:
     """
     多次采样平均，去除异常值
-    
     method:
     - "mean": 简单平均
     - "median": 中位数
@@ -727,6 +759,7 @@ def average_multiple_samples(
 # 主入口
 # ============================================================
 
+
 def _overwrite_overview_section_v2(md_content: str, result: CalibrationResult) -> str:
     """覆写正文 4.5 综合评分总览表 (RF-2 防护: 单一事实源=引擎校准值)
 
@@ -741,7 +774,6 @@ def _overwrite_overview_section_v2(md_content: str, result: CalibrationResult) -
     dims = ["novelty", "feasibility", "experimentable", "impact"]
     names = ["新颖", "可行", "可实验", "影响"]
     roles = ["m", "f", "e"]
-    role_labels = {"m": "M（方法论）", "f": "F（前沿派）", "e": "E（工程师）"}
     role_weights = {"m": 0.35, "f": 0.30, "e": 0.35}
 
     lines = [
@@ -763,10 +795,16 @@ def _overwrite_overview_section_v2(md_content: str, result: CalibrationResult) -
 
     lines.append(f"| **总分** | | | | **{result.total_score:.2f}** | **{result.total_grade}** |")
     lines.append("")
-    lines.append("*(注：综合分 = M×0.35 + F×0.30 + E×0.35；综合列为引擎校准后得分（含惩罚/复杂度补偿），校准细节见 5.6)*")
+    lines.append(
+        "*(注：综合分 = M×0.35 + F×0.30 + E×0.35；综合列为引擎校准后得分（含惩罚/复杂度补偿），校准细节见 5.6)*"
+    )
 
-    section_end = re.search(r'\n(?:## |### 4\.6)', md_content[idx + len(marker):])
-    end = idx + len(marker) + (section_end.start() if section_end else len(md_content) - idx - len(marker))
+    section_end = re.search(r"\n(?:## |### 4\.6)", md_content[idx + len(marker) :])
+    end = (
+        idx
+        + len(marker)
+        + (section_end.start() if section_end else len(md_content) - idx - len(marker))
+    )
     return md_content[:idx] + "\n".join(lines) + md_content[end:]
 
 
@@ -779,14 +817,25 @@ def apply_scoring_engine_v2(
     """
     v2 评分引擎主入口
     """
+    logger.info(
+        "apply_scoring_engine_v2 start: sections={}, content_len={}", len(sections), len(md_content)
+    )
     if multiple_samples and len(multiple_samples) > 1:
         all_scores = [extract_scores_from_json_or_markdown(s) for s in multiple_samples]
         raw_scores = average_multiple_samples(all_scores, method="trimmed_mean")
+        logger.debug("averaged {} samples", len(all_scores))
     else:
         raw_scores = extract_scores_from_json_or_markdown(md_content)
+    logger.debug("raw_scores: {}", raw_scores)
 
     penalty_config = calculate_dynamic_penalties(sections, ppt_content)
     result = calibrate_scores_v2(raw_scores, penalty_config)
+    logger.info(
+        "calibration done: total_score={}, total_grade={}, warnings={}",
+        result.total_score,
+        result.total_grade,
+        result.warnings,
+    )
 
     calibrated_md = _generate_calibration_section_v2(result)
     calibrated_md_content = _overwrite_overview_section_v2(md_content, result)
@@ -834,8 +883,10 @@ def _generate_calibration_section_v2(result: CalibrationResult) -> str:
     lines.append("")
 
     if result.trl_evaluation:
-        lines.append(f"**TRL 评估**: Level {result.trl_evaluation.level} "
-                     f"(置信度 {result.trl_evaluation.confidence:.0%})")
+        lines.append(
+            f"**TRL 评估**: Level {result.trl_evaluation.level} "
+            f"(置信度 {result.trl_evaluation.confidence:.0%})"
+        )
         lines.append(f"  - {result.trl_evaluation.reasoning}")
         lines.append("")
 
@@ -863,18 +914,29 @@ def _generate_calibration_section_v2(result: CalibrationResult) -> str:
 
 if __name__ == "__main__":
     test_scores = {
-        "novelty_m": 7.5, "novelty_f": 8.5, "novelty_e": 7.0,
-        "feasibility_m": 6.5, "feasibility_f": 7.5, "feasibility_e": 6.0,
-        "experimentable_m": 6.0, "experimentable_f": 7.0, "experimentable_e": 5.5,
-        "impact_m": 7.0, "impact_f": 8.0, "impact_e": 6.5,
+        "novelty_m": 7.5,
+        "novelty_f": 8.5,
+        "novelty_e": 7.0,
+        "feasibility_m": 6.5,
+        "feasibility_f": 7.5,
+        "feasibility_e": 6.0,
+        "experimentable_m": 6.0,
+        "experimentable_f": 7.0,
+        "experimentable_e": 5.5,
+        "impact_m": 7.0,
+        "impact_f": 8.0,
+        "impact_e": 6.5,
     }
 
     test_sections = [
-        {"title": "实验进展", "rows": [
-            ["仿真", "80%", "已完成"],
-            ["实验", "30%", "进行中"],
-            ["系统集成", "0%", "未开始"],
-        ]},
+        {
+            "title": "实验进展",
+            "rows": [
+                ["仿真", "80%", "已完成"],
+                ["实验", "30%", "进行中"],
+                ["系统集成", "0%", "未开始"],
+            ],
+        },
     ]
 
     penalty_config = calculate_dynamic_penalties(test_sections, "超表面 仿真 实验 光路搭建")

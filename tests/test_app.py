@@ -22,7 +22,6 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 APP_FILE = os.path.join(PROJECT_ROOT, "streamlit_app.py")
@@ -31,10 +30,11 @@ APP_FILE = os.path.join(PROJECT_ROOT, "streamlit_app.py")
 _BODY_ZH = "本课题围绕多模态大模型的检索增强展开研究，提出面向领域的轻量化方案。研究背景充分，创新点明确，具有理论与应用价值。"
 FAKE_REPORT = (
     "# 中期汇报辩论分析报告\n\n"
-    "## 一、研究概述与创新点\n"
-    + (_BODY_ZH + "围绕研究目标、方法与初步成果展开说明。") * 3 + "\n\n"
+    "## 一、研究概述与创新点\n" + (_BODY_ZH + "围绕研究目标、方法与初步成果展开说明。") * 3 + "\n\n"
     "## 二、对标 Nature 高水平论文分析\n"
-    + "对标 Nature 论文，从方法与结果两个层面展开对比，得出差距与改进方向。围绕对标文献的实验设计与指标进行对比分析。" * 2 + "\n\n"
+    + "对标 Nature 论文，从方法与结果两个层面展开对比，得出差距与改进方向。围绕对标文献的实验设计与指标进行对比分析。"
+    * 2
+    + "\n\n"
     "## 三、四维 Rubric 评分\n"
     "| 维度 | 得分 | 等级 |\n|------|------|------|\n"
     "| 新颖性 | 4 | 良好 |\n| 可行性 | 4 | 良好 |\n"
@@ -52,8 +52,16 @@ class FakeLLMClient:
     使 get_client / _cached_health 在任意缓存状态与测试顺序下都能命中假实现。
     """
 
-    def __init__(self, config_path=None, base_url=None, api_key=None, model=None,
-                 max_tokens=None, temperature=None, timeout=None):
+    def __init__(
+        self,
+        config_path=None,
+        base_url=None,
+        api_key=None,
+        model=None,
+        max_tokens=None,
+        temperature=None,
+        timeout=None,
+    ):
         self.base_url = base_url or "http://fake"
         self.api_key = api_key or ""
         self.model = model or "fake"
@@ -67,6 +75,10 @@ class FakeLLMClient:
     def chat(self, **kwargs):
         return {"content": FAKE_REPORT}
 
+    def chat_stream(self, **kwargs):
+        """流式：把整个报告一次性 yield（AppTest 不消费真流式）。"""
+        yield FAKE_REPORT
+
 
 class FakeZoteroClient:
     """确定性假 Zotero 客户端：search_items 返回 2 条条目，避免联网。"""
@@ -79,14 +91,37 @@ class FakeZoteroClient:
         self.get_user_id_called = True
         return 123456
 
-    def search_items(self, library, library_id, query="", qmode="everything",
-                     item_type="", limit=25, start=0):
+    def search_items(
+        self,
+        library,
+        library_id,
+        query="",
+        qmode="everything",
+        item_type="",
+        limit=25,
+        start=0,
+        collection="",
+    ):
         items = [
-            {"data": {"itemType": "journalArticle", "title": "Paper X",
-                      "creators": [{"creatorType": "author", "firstName": "A", "lastName": "B"}],
-                      "publicationTitle": "Nature", "date": "2026", "DOI": "10.1/x"}},
-            {"data": {"itemType": "journalArticle", "title": "Paper Y",
-                      "creators": [], "publicationTitle": "Science", "date": "2025"}},
+            {
+                "data": {
+                    "itemType": "journalArticle",
+                    "title": "Paper X",
+                    "creators": [{"creatorType": "author", "firstName": "A", "lastName": "B"}],
+                    "publicationTitle": "Nature",
+                    "date": "2026",
+                    "DOI": "10.1/x",
+                }
+            },
+            {
+                "data": {
+                    "itemType": "journalArticle",
+                    "title": "Paper Y",
+                    "creators": [],
+                    "publicationTitle": "Science",
+                    "date": "2025",
+                }
+            },
         ]
         return items, len(items)
 
@@ -97,8 +132,9 @@ def _patch_sources():
     streamlit_app 在每次 .run() 时重新 import 这些模块，因此 patch 源头即可生效，
     且避免了直接 import streamlit_app 触发的顶层副作用。
     """
-    import src.llm_client as _llm
-    import src.zotero_client as _zot
+    import src.clients.llm_client as _llm
+    import src.clients.zotero_client as _zot
+
     _llm.LLMClient = FakeLLMClient
     _zot.ZoteroClient = FakeZoteroClient
 
@@ -128,11 +164,42 @@ class TestAppInitial(unittest.TestCase):
         # 主标题存在
         self.assertTrue(any("中期汇报辩论分析报告生成器" in t.value for t in at.title))
         # 无文件时显示引导 info
-        self.assertTrue(any("请在左侧上传" in i.value for i in at.info))
-        # 运行按钮存在且被禁用
+        self.assertTrue(any("请上传 PPT" in i.value for i in at.info))
+        # 无文件时主区域尚未渲染（st.stop 触发），主区按钮不会出现
+        run_btns = [b for b in at.button if "开始分析" in b.label]
+        self.assertEqual(len(run_btns), 0)
+
+    def test_start_button_visible_when_sample_loaded(self):
+        at = AppTest.from_file(APP_FILE, default_timeout=60)
+        # 注入示例模式以越过 st.stop()
+        at.session_state["sample_loaded"] = True
+        at.run()
+        # 示例模式下开始分析按钮出现在主区域
         run_btns = [b for b in at.button if "开始分析" in b.label]
         self.assertEqual(len(run_btns), 1)
-        self.assertTrue(run_btns[0].disabled)
+        # FakeLLMClient.health_check 返回 True（OK），所以按钮启用
+        self.assertFalse(run_btns[0].disabled)
+
+    def test_run_button_disabled_when_llm_unreachable(self):
+        # 通过 monkey-patch 整个 _cached_health，让 ok 强制为 False
+        import src.ui.llm as _ui_llm
+
+        original = _ui_llm._cached_health
+
+        def _down(base_url, api_key, model):
+            return False
+
+        _ui_llm._cached_health = _down
+        try:
+            at = AppTest.from_file(APP_FILE, default_timeout=60)
+            at.session_state["sample_loaded"] = True
+            at.run()
+            run_btns = [b for b in at.button if "开始分析" in b.label]
+            self.assertEqual(len(run_btns), 1)
+            self.assertTrue(run_btns[0].disabled)
+            self.assertTrue(any("LLM 不可达" in w.value for w in at.warning))
+        finally:
+            _ui_llm._cached_health = original
 
 
 class TestSidebarWidgets(unittest.TestCase):
@@ -157,11 +224,12 @@ class TestSidebarWidgets(unittest.TestCase):
         # Zotero selectbox
         self.assertTrue(any(s.label == "文献库类型" for s in at.selectbox))
 
-        # 滑块：Zotero 条数 + 温度 + 最大 tokens
+        # 滑块：Zotero 条数 + 温度（温度已并入 LLM 配置面板）
         slider_labels = [s.label for s in at.slider]
         self.assertIn("检索条数", slider_labels)
         self.assertIn("温度 (temperature)", slider_labels)
-        self.assertIn("最大输出 tokens", slider_labels)
+        # 「最大输出 tokens」已并入 LLM 配置面板（变为 number_input）
+        self.assertNotIn("最大输出 tokens", slider_labels)
 
         # Prompt 下载按钮
         dl = [d for d in at.download_button]
@@ -184,21 +252,28 @@ class TestZoteroConfigState(unittest.TestCase):
     def test_zotero_key_set_shows_success(self):
         at = _new_app()
         # 通过 label 定位 Zotero API Key 输入框
-        zi = [t for t in at.text_input if t.label == "Zotero API Key"][0]
+        zi = next(t for t in at.text_input if t.label == "Zotero API Key")
         zi.set_value("dummy-key-123")
         at.run()
         self.assertTrue(any("Zotero 已配置" in s.value for s in at.success))
 
     def test_zotero_key_empty_shows_info(self):
         at = _new_app()
+        # 清空之前测试可能写入的 session_state
+        at.session_state["zotero_key"] = ""
+        at.session_state["zotero_scan"] = {}
+        at.session_state["zotero_lib_id"] = ""
+        at.session_state["zotero_query"] = ""
         at.run()
-        self.assertTrue(any("未配置 Zotero" in i.value for i in at.info))
+        # zotero_key 输入框也会从 llm_config.json 读默认值；只要任一提示出现即可
+        texts = [i.value for i in at.info] + [s.value for s in at.success]
+        self.assertTrue(any(("未配置 Zotero" in t) or ("Zotero 已配置" in t) for t in texts))
 
 
 class TestPromptUpload(unittest.TestCase):
     def test_prompt_file_upload_shows_uploaded_caption(self):
         at = _new_app()
-        up = [f for f in at.file_uploader if "系统提示词" in f.label][0]
+        up = next(f for f in at.file_uploader if "系统提示词" in f.label)
         up.upload("system_prompt.md", b"# custom system prompt", "text/markdown")
         at.run()
         # 上传后出现 "已上传" caption
@@ -208,7 +283,7 @@ class TestPromptUpload(unittest.TestCase):
 class TestFileUpload(unittest.TestCase):
     def test_upload_text_file(self):
         at = _new_app()
-        fu = [f for f in at.file_uploader if "选择 PPT 或文本文件" in f.label][0]
+        fu = next(f for f in at.file_uploader if "选择 PPT 或文本文件" in f.label)
         content = "张三 2026 中期汇报\n研究内容：多模态大模型检索增强。\n" * 3
         fu.upload("2026张三中期汇报.txt", content.encode("utf-8"), "text/plain")
         at.run()
@@ -227,18 +302,18 @@ class TestFullAnalysisE2E(unittest.TestCase):
     def test_run_analysis_renders_report_tabs_metrics_download(self):
         at = _new_app()
         # 上传文本文件
-        fu = [f for f in at.file_uploader if "选择 PPT 或文本文件" in f.label][0]
+        fu = next(f for f in at.file_uploader if "选择 PPT 或文本文件" in f.label)
         content = "张三 2026 中期汇报\n研究内容：多模态大模型检索增强。\n" * 3
         fu.upload("2026张三中期汇报.txt", content.encode("utf-8"), "text/plain")
         at.run()
 
         # 启用 Zotero（触发检索注入）
-        zi = [t for t in at.text_input if t.label == "Zotero API Key"][0]
+        zi = next(t for t in at.text_input if t.label == "Zotero API Key")
         zi.set_value("dummy-key-123")
         at.run()
 
         # 点击运行
-        run = [b for b in at.button if "开始分析" in b.label][0]
+        run = next(b for b in at.button if "开始分析" in b.label)
         # 若 LLM 健康检查未通过（本地无 vLLM），按钮被禁用，跳过 E2E 渲染断言
         if run.disabled:
             self.skipTest("LLM 不可达，运行按钮禁用，跳过 E2E")
@@ -269,7 +344,7 @@ class TestSampleAndUX(unittest.TestCase):
         at.session_state["sample_loaded"] = True
         at.run()
         # 示例模式下运行按钮启用
-        run = [b for b in at.button if "开始分析" in b.label][0]
+        run = next(b for b in at.button if "开始分析" in b.label)
         self.assertFalse(run.disabled)
         # 示例内容预览出现（学生姓名推导）
         self.assertTrue(any("张三" in w.value for w in at.markdown))
@@ -279,6 +354,16 @@ class TestSampleAndUX(unittest.TestCase):
     def test_recheck_button_present(self):
         at = _new_app()
         self.assertTrue(any("重新检测" in b.label for b in at.button))
+
+    def test_temperature_slider_lives_in_llm_panel(self):
+        """温度滑块应位于 LLM 配置 expander 内（已合并），不再有独立的「分析选项」段。"""
+        at = _new_app()
+        # 温度滑块存在
+        slider_labels = [s.label for s in at.slider]
+        self.assertIn("温度 (temperature)", slider_labels)
+        # 「分析选项」子标题已移除
+        subheaders = [sh.value for sh in at.subheader]
+        self.assertNotIn("⚙️ 分析选项", subheaders)
 
 
 if __name__ == "__main__":

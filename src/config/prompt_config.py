@@ -27,9 +27,21 @@ PROMPTS_DIR = os.path.join(PROJECT_ROOT, "prompts")
 
 # 各环节 prompt 的（文件名, 会话 state key, 说明）
 PROMPT_FILES = {
-    "system_prompt": ("system_prompt.md", "system_prompt", "系统提示词（角色 / Rubric / 文献标注规则）"),
-    "user_template": ("user_template.md", "user_template", "用户模板（含 {student_info} 等占位符）"),
-    "scoring_prompt": ("scoring_prompt.md", "scoring_prompt", "结构化评分 JSON 输出格式"),
+    "system_prompt": (
+        "system_prompt.md",
+        "system_prompt",
+        "系统提示词（角色 / Rubric / 文献标注规则）",
+    ),
+    "user_template": (
+        "user_template.md",
+        "user_template",
+        "用户模板（含 {student_info} 等占位符）",
+    ),
+    "scoring_prompt": (
+        "scoring_prompt.md",
+        "scoring_prompt",
+        "结构化评分 JSON 输出格式",
+    ),
 }
 
 
@@ -56,9 +68,9 @@ def load_prompt_files(prompts_dir: Optional[str] = None) -> Dict[str, str]:
     for key, (fname, _, _) in PROMPT_FILES.items():
         path = os.path.join(d, fname)
         try:
-            with open(path, "r", encoding="utf-8") as f:
+            with open(path, encoding="utf-8") as f:
                 result[key] = f.read()
-        except (OSError, IOError):
+        except OSError:
             result[key] = defaults[key]
     return result
 
@@ -99,7 +111,9 @@ def resolve_prompts(upload_override: Optional[Dict[str, str]] = None) -> Dict[st
     return prompts
 
 
-def save_prompt_files(overrides: Dict[str, str], prompts_dir: Optional[str] = None) -> Dict[str, str]:
+def save_prompt_files(
+    overrides: Dict[str, str], prompts_dir: Optional[str] = None
+) -> Dict[str, str]:
     """
     将 prompt 写回磁盘（默认不调用；仅供需要持久化的场景）。
 
@@ -129,9 +143,81 @@ def load_llm_config(config_path: Optional[str] = None) -> Dict:
     path = config_path or os.path.join(PROJECT_ROOT, "llm_config.json")
     if not os.path.exists(path):
         return {}
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         data = json.load(f)
     return data.get("llm", data)
+
+
+def save_llm_config(updates: Dict, config_path: Optional[str] = None) -> str:
+    """将 LLM 连接参数写回 llm_config.json（持久化）。
+
+    Args:
+        updates: 要写入的字段（如 {"base_url": ..., "api_key": ..., ...}）
+        config_path: 目标路径，默认项目根 llm_config.json
+
+    Returns:
+        写入的文件绝对路径
+
+    说明：
+        - 仅替换 llm 段，其它顶层字段（如 zotero、prompts 等）保留不变
+        - 文件不存在时自动以 {"llm": updates} 初始化
+    """
+    return _save_section("llm", updates, config_path)
+
+
+def load_zotero_config(config_path: Optional[str] = None) -> Dict:
+    """读取 llm_config.json 的 zotero 段（供侧边栏显示/编辑默认值）。"""
+    return _load_section("zotero", config_path)
+
+
+def save_zotero_config(updates: Dict, config_path: Optional[str] = None) -> str:
+    """将 Zotero 连接参数写回 llm_config.json 的 zotero 段（持久化）。
+
+    Args:
+        updates: 要写入的字段（如 {"api_key": ..., "lib_type": ..., "lib_id": ...,
+                              "query": ..., "limit": ...}）
+        config_path: 目标路径，默认项目根 llm_config.json
+
+    Returns:
+        写入的文件绝对路径
+
+    说明：
+        - 仅替换 zotero 段，其它顶层字段（如 llm、prompts 等）保留不变
+        - 文件不存在时自动以 {"zotero": updates} 初始化
+    """
+    return _save_section("zotero", updates, config_path)
+
+
+def _load_section(section: str, config_path: Optional[str] = None) -> Dict:
+    """读取 llm_config.json 中指定顶层段（如 llm / zotero）。"""
+    import json
+
+    path = config_path or os.path.join(PROJECT_ROOT, "llm_config.json")
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    return data.get(section, {}) if isinstance(data, dict) else {}
+
+
+def _save_section(
+    section: str, updates: Dict, config_path: Optional[str] = None
+) -> str:
+    """将 updates 写入 llm_config.json 的指定顶层段，其它段原样保留。"""
+    import json
+
+    path = config_path or os.path.join(PROJECT_ROOT, "llm_config.json")
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            data = {}
+    else:
+        data = {}
+    data.setdefault(section, {}).update(updates)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    return os.path.abspath(path)
 
 
 # ============================================================
@@ -325,5 +411,8 @@ if __name__ == "__main__":
     for key in ("system_prompt", "user_template", "scoring_prompt"):
         print(f"  {key}: {len(defaults[key])} chars")
     resolved = resolve_prompts({"system_prompt": "（自定义系统提示词，测试覆盖）"})
-    print("\n覆盖后 system_prompt 是否生效:", "自定义系统提示词" in resolved["system_prompt"])
+    print(
+        "\n覆盖后 system_prompt 是否生效:",
+        "自定义系统提示词" in resolved["system_prompt"],
+    )
     print("完整 system_prompt 长度:", len(resolved["system_prompt_full"]))

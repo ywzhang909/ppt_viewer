@@ -43,3 +43,10 @@ export PATH="$HOME/bin:$PATH"
 - **LLM**：侧边栏「LLM 配置」可直接编辑连接参数
 - **Zotero**：侧边栏「Zotero 云端配置」填入 API Key。配置后将从云端库检索文献；未配置时仅参考 PPT 内提及的文献。
 - **Prompt**：侧边栏「Prompt 配置」可下载 / 上传各阶段 prompt（上传仅本次会话生效）。
+
+## 部署到 Streamlit Community Cloud
+
+1. 将仓库推送到 GitHub
+2. 访问 [Streamlit Community Cloud](https://share.streamlit.io/) 并登录
+3. 点击 **New app** → 选择该仓库和 `streamlit_app.py` 作为入口
+4. 点击 **Deploy** 即可在线分享

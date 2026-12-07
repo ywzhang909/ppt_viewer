@@ -19,3 +19,5 @@ extracted_ppt_data.json
 
 # Root-owned files not readable by regular user
 midterm-report-debate-analysis/
+**/midterm_debate_analysis.egg-info*
+uv.lock

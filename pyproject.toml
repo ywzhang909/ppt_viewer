@@ -13,13 +13,70 @@ dependencies = [
     "requests",
     "python-pptx",
     "pdfplumber",
+    "loguru",
 ]
 
 [project.scripts]
-debate-analysis = "src.generate_md_reports:main"
+debate-analysis = "src.pipeline.generate_md_reports:main"
+
+[tool.uv]
+url = "https://pypi.tuna.tsinghua.edu.cn/simple"
+default = true
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
 src = ["*.json"]
+
+# ============================================================
+# ruff 配置：重点关注重构后新建/修改的子包
+# ============================================================
+[tool.ruff]
+line-length = 100
+target-version = "py38"
+extend-exclude = [
+    ".venv",
+    "build",
+    "dist",
+]
+
+[tool.ruff.lint]
+# 新代码应当满足的规则；旧代码大量历史告警通过 per-file-ignore 抑制
+# 注意：大量 RUF001/002/003 是中文 Unicode 误报，已 ignore
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes
+    "I",    # isort
+    "B",    # flake8-bugbear
+    "UP",   # pyupgrade
+    "SIM",  # flake8-simplify
+    "PIE",  # flake8-pie
+    "RUF",  # ruff-specific
+]
+ignore = [
+    "FA100",   # future-rewritable-type-annotation（旧代码大量 Optional[str]，暂不强制）
+    "BLE001",  # blind-except（前端 catch-all）
+    "PLW1510", # subprocess-run-without-check（CLI 工具，预期抛错）
+    "E501",    # line-too-long
+    "RUF001",  # 中文 Unicode 误报
+    "RUF002",
+    "RUF003",
+    "RUF059",  # 未使用解包变量（旧 CLI 工具常见）
+    "B007",    # unused-loop-control
+    "B904",    # raise-without-from-inside-except
+]
+
+[tool.ruff.lint.per-file-ignores]
+# 仅针对 refactor 触及的新文件，启用更严格规则
+"src/ui/**/*.py" = [
+    "RUF013",  # implicit-optional（UI 模块已用 Optional[X] = None 模式）
+]
+"tests/**/*.py" = [
+    "E402",  # tests 经常需要 sys.path.insert 后再 import
+    "B011",  # asserts 在测试中是必要的
+]
+"streamlit_app.py" = [
+    "E402",
+]

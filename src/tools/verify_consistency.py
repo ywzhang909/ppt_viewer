@@ -10,12 +10,12 @@
   门5: 评分分布/TRL/异常 (原有)
 """
 
-import os
-import re
-import sys
 import glob
 import json
+import os
+import re
 import statistics
+import sys
 
 # 项目根目录（src/ 的上一级）
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -190,7 +190,7 @@ def extract_citation_labels(md_content):
 
 
 def main():
-    with open(EXTRACTED_DATA, "r", encoding="utf-8") as f:
+    with open(EXTRACTED_DATA, encoding="utf-8") as f:
         all_ppt = json.load(f)
 
     md_files = sorted(glob.glob(os.path.join(REPORTS_DIR, "*_辩论分析报告.md")))
@@ -206,7 +206,7 @@ def main():
 
     for path in md_files:
         name = os.path.basename(path).replace("_辩论分析报告.md", "")
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             content = f.read()
 
         data = parse_report_scores(content)

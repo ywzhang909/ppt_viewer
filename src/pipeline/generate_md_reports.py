@@ -19,17 +19,14 @@ import re
 import sys
 import time
 
-from .llm_client import LLMClient
-from .reference_library import select_references, format_retrieved_block
-from .scoring_engine import (
-    apply_scoring_engine_v2,
+from src.clients.llm_client import LLMClient
+from src.pipeline.reference_library import format_retrieved_block, select_references
+from src.pipeline.scoring_engine import (
     STRUCTURED_SCORING_PROMPT,
-    infer_trl_advanced,
-    calculate_dynamic_penalties,
-    extract_scores_from_json_or_markdown,
-    score_to_grade,
+    apply_scoring_engine_v2,
     slides_to_sections,
 )
+from src.utils.logger import logger
 
 # 项目根目录（src/ 的上一级），数据/配置在此目录下
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -40,7 +37,8 @@ OUTPUT_DIR = os.path.join(PROJECT_ROOT, "reports")
 # 提示词模板
 # ============================================================
 
-SYSTEM_PROMPT = """\
+SYSTEM_PROMPT = (
+    """\
 你是一位资深的学术评审专家，专门负责研究生中期进展汇报的多Agent辩论分析。
 
 三个评审角色：
@@ -73,7 +71,9 @@ SYSTEM_PROMPT = """\
 - 严格使用 Markdown 格式
 - 每个角色的评分必须给出具体理由
 - 三个角色的评分必须有明显差异（体现辩论）
-- 必须给出明确的改进建议""" + STRUCTURED_SCORING_PROMPT
+- 必须给出明确的改进建议"""
+    + STRUCTURED_SCORING_PROMPT
+)
 
 USER_TEMPLATE = """\
 请根据以下学生中期汇报 PPT 内容，生成一份完整的 v9.2 结构化辩论分析报告。
@@ -188,11 +188,24 @@ def extract_student_info(ppt_data):
         for shape in slide["shapes"]:
             if "text" in shape:
                 for t in shape["text"]:
-                    if any(kw in t for kw in ["姓名", "专业", "导师", "指导", "毕业", "入学", "实验室", "单位"]):
+                    if any(
+                        kw in t
+                        for kw in [
+                            "姓名",
+                            "专业",
+                            "导师",
+                            "指导",
+                            "毕业",
+                            "入学",
+                            "实验室",
+                            "单位",
+                        ]
+                    ):
                         info_lines.append(t)
-                    elif re.match(r'^[\u4e00-\u9fa5]{2,4}$', t.strip()):
-                        if "姓名" not in "\n".join(info_lines):
-                            info_lines.append(f"姓名：{t.strip()}")
+                    elif re.match(r"^[\u4e00-\u9fa5]{2,4}$", t.strip()) and "姓名" not in "\n".join(
+                        info_lines
+                    ):
+                        info_lines.append(f"姓名：{t.strip()}")
     return "\n".join(info_lines) if info_lines else "（未能自动提取学生信息，请从PPT内容中识别）"
 
 
@@ -230,7 +243,13 @@ def extract_student_citations(ppt_data):
             is_citation = any(kw in joined for kw in _CITATION_HEADER_KEYWORDS)
             if not is_citation:
                 for row in table[1:]:
-                    if any(re.search(r'(Nature|Science|Optica|Photon|Light|Laser|IEEE|ACS|PhotoniX|Advanced)', str(c)) for c in row):
+                    if any(
+                        re.search(
+                            r"(Nature|Science|Optica|Photon|Light|Laser|IEEE|ACS|PhotoniX|Advanced)",
+                            str(c),
+                        )
+                        for c in row
+                    ):
                         is_citation = True
                         break
             if not is_citation:
@@ -273,6 +292,7 @@ def generate_report(
     user_template=None,
     retrieved_block=None,
     progress_cb=None,
+    log_cb=None,
 ):
     """
     为单个学生生成 v9.2 结构化辩论分析报告。
@@ -286,10 +306,17 @@ def generate_report(
         retrieved_block: 外部检索文献注入块。None=使用内置文献库检索（CLI 默认）;
             显式字符串（含空串）则原样注入（空串=不注入系统检索文献，仅用 PPT 自引）。
         progress_cb: 可选回调 progress_cb(stage: str, fraction: float)，用于前端进度提示。
+        log_cb: 可选回调 log_cb(chunk: str, is_reasoning: bool)，用于把 LLM 实时输出
+            推送到前端滚动日志框。None=保持原有非流式行为。
 
     Returns:
         v9.2 结构化 Markdown 报告字符串
     """
+    logger.info(
+        "generate_report start: student={}, slides={}",
+        student_name,
+        len(ppt_data.get("slides", [])),
+    )
     if system_prompt is None:
         system_prompt = SYSTEM_PROMPT
     if user_template is None:
@@ -297,18 +324,22 @@ def generate_report(
 
     student_info = extract_student_info(ppt_data)
     ppt_text = ppt_to_text(ppt_data)
+    logger.debug("ppt_text length={}", len(ppt_text))
 
     if len(ppt_text) > 8000:
         ppt_text = ppt_text[:8000] + "\n\n[... 内容已截断，保留核心信息 ...]"
+        logger.warning("ppt_text truncated to 8000 chars")
 
     if progress_cb:
         progress_cb("解析 PPT 内容...", 0.05)
 
     if retrieved_block is None:
         selected_refs = select_references(ppt_text)
+        logger.debug("selected_refs count={}", len(selected_refs))
         retrieved_block = format_retrieved_block(selected_refs)
     student_citations = extract_student_citations(ppt_data)
     student_citations_block = format_student_citations_block(student_citations, student_name)
+    logger.debug("student_citations count={}", len(student_citations))
 
     if progress_cb:
         progress_cb("整合文献来源...", 0.15)
@@ -325,48 +356,85 @@ def generate_report(
         max_t = 12288 if attempt == 0 else 16384
         if progress_cb:
             progress_cb("调用 LLM 生成辩论分析报告...", 0.2 + 0.4 * attempt / 3)
-        result = client.chat(
-            user_message=user_msg,
-            system=system_prompt,
-            max_tokens=max_t,
-            temperature=0.7,
-            enable_thinking=False,
-        )
-        content = (result["content"] or "").strip()
+        if log_cb is not None:
+            if progress_cb:
+                progress_cb("调用 LLM 生成辩论分析报告（流式日志）...", 0.2 + 0.4 * attempt / 3)
+            try:
+                content_parts: list = []
+                for chunk, is_reasoning in client.chat_stream_with_role(
+                    user_message=user_msg,
+                    system=system_prompt,
+                    max_tokens=max_t,
+                    temperature=0.7,
+                ):
+                    if is_reasoning:
+                        if log_cb:
+                            log_cb(chunk, True)
+                        continue
+                    content_parts.append(chunk)
+                    log_cb(chunk, False)
+                content = "".join(content_parts).strip()
+            except Exception as e:
+                logger.error("LLM stream error attempt={}: {}", attempt + 1, e)
+                continue
+        else:
+            try:
+                result = client.chat(
+                    user_message=user_msg,
+                    system=system_prompt,
+                    max_tokens=max_t,
+                    temperature=0.7,
+                    enable_thinking=False,
+                )
+                content = (result["content"] or "").strip()
+            except Exception as e:
+                logger.error("LLM chat error attempt={}: {}", attempt + 1, e)
+                continue
         if content and len(content) > 500:
             stripped = content.lstrip()
-            # 防 LLM 只返回结构化评分 JSON（缺少报告主体章节）
-            is_json_only = stripped.startswith("{") or stripped.startswith("```json")
-            has_main_sections = ("## 一、" in content
-                                 or "## 二、" in content
-                                 or "对标 Nature" in content
-                                 or "Rubric" in content)
+            is_json_only = stripped.startswith(("{", "```json"))
+            has_main_sections = (
+                "## 一、" in content
+                or "## 二、" in content
+                or "对标 Nature" in content
+                or "Rubric" in content
+            )
             if is_json_only and not has_main_sections:
-                print(f"  [retry {attempt+1}] LLM 仅返回评分 JSON，缺少报告主体，重试", file=sys.stderr)
+                logger.warning("LLM 仅返回评分 JSON，缺少报告主体，重试 attempt={}", attempt + 1)
                 continue
-            has_source_labels = ("学生自引" in content and "系统检索" in content)
-            if not has_source_labels and attempt < 2:
-                print(f"  [retry {attempt+1}] 附件一缺少文献来源标注（学生自引/系统检索），重试", file=sys.stderr)
+            has_student_citations = "学生自引" in content
+            has_system_refs = "系统检索" in content or "系统检索获得" in content
+            if not has_student_citations and not has_system_refs and attempt < 2:
+                logger.warning("附件一缺少文献来源标注，重试 attempt={}", attempt + 1)
                 continue
             if progress_cb:
                 progress_cb("报告生成完成...", 0.85)
+            logger.info("generate_report done: content_len={}", len(content))
             return content
-        print(f"  [retry {attempt+1}] content={len(content)} chars", file=sys.stderr)
+        print(f"  [retry {attempt + 1}] content={len(content)} chars", file=sys.stderr)
 
     return "# 分析失败\n\nLLM 未能生成有效内容，请检查模型配置。"
 
 
 def main():
     import argparse
+
     parser = argparse.ArgumentParser(description="批量生成 v9.2 结构化中期汇报辩论分析 MD 报告")
     parser.add_argument("--config", "-c", help="LLM 配置文件路径")
-    parser.add_argument("--students", "-s", nargs="*", help="指定学生姓名（部分匹配），不指定则处理全部")
+    parser.add_argument(
+        "--students", "-s", nargs="*", help="指定学生姓名（部分匹配），不指定则处理全部"
+    )
     parser.add_argument("--output-dir", "-o", default=OUTPUT_DIR, help="输出目录")
     parser.add_argument("--dry-run", action="store_true", help="仅显示将处理的学生，不实际调用 LLM")
-    parser.add_argument("--samples", type=int, default=1, help="每位学生采样次数（>1 取平均，增强稳定性）")
+    parser.add_argument(
+        "--samples",
+        type=int,
+        default=1,
+        help="每位学生采样次数（>1 取平均，增强稳定性）",
+    )
     args = parser.parse_args()
 
-    with open(EXTRACTED_DATA, "r", encoding="utf-8") as f:
+    with open(EXTRACTED_DATA, encoding="utf-8") as f:
         all_data = json.load(f)
 
     client = LLMClient(config_path=args.config or os.path.join(PROJECT_ROOT, "llm_config.json"))
@@ -379,10 +447,10 @@ def main():
     students = {}
     for fname, data in all_data.items():
         name = fname.replace(".pptx", "")
-        name = re.sub(r'^\d{4}', '', name)
-        name = re.sub(r'学生中期汇报[-_]?', '', name)
-        name = re.sub(r'中期汇报[-_]?', '', name)
-        name = re.sub(r'\(\d+\)$', '', name)
+        name = re.sub(r"^\d{4}", "", name)
+        name = re.sub(r"学生中期汇报[-_]?", "", name)
+        name = re.sub(r"中期汇报[-_]?", "", name)
+        name = re.sub(r"\(\d+\)$", "", name)
         name = name.strip()
 
         if args.students:
@@ -412,16 +480,20 @@ def main():
                 report = max(samples, key=len)
 
             calibrated_report, calibration_result = apply_scoring_engine_v2(
-                report, slides_to_sections(data), ppt_to_text(data),
+                report,
+                slides_to_sections(data),
+                ppt_to_text(data),
                 multiple_samples=samples if len(samples) > 1 else None,
             )
 
-            safe_name = re.sub(r'[^\w\u4e00-\u9fa5]', '_', name)
+            safe_name = re.sub(r"[^\w\u4e00-\u9fa5]", "_", name)
             output_path = os.path.join(args.output_dir, f"{safe_name}_辩论分析报告.md")
             with open(output_path, "w", encoding="utf-8") as f:
                 f.write(calibrated_report)
 
-            print(f"  ✅ 已保存: {output_path} (校准后总分: {calibration_result.total_score}, 置信度: {calibration_result.confidence:.0%}, 采样数: {len(samples)})")
+            print(
+                f"  ✅ 已保存: {output_path} (校准后总分: {calibration_result.total_score}, 置信度: {calibration_result.confidence:.0%}, 采样数: {len(samples)})"
+            )
             success_count += 1
 
             if calibration_result.warnings:
@@ -434,7 +506,7 @@ def main():
         except Exception as e:
             print(f"  ❌ 失败: {e}", file=sys.stderr)
 
-    print(f"\n{'='*50}")
+    print(f"\n{'=' * 50}")
     print(f"完成: {success_count}/{len(students)} 份报告已生成")
     print(f"输出目录: {args.output_dir}")
 

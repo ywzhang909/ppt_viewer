@@ -27,9 +27,11 @@ LLM Client — 支持配置文件调用本地 vLLM 或其他 OpenAI 兼容 API
 import json
 import os
 import sys
-from typing import Optional, Generator
+from typing import Generator, Optional
+
 import requests
 
+from src.utils.logger import logger
 
 # 配置位于项目根目录（src/ 的上一级）
 DEFAULT_CONFIG_PATH = os.path.join(
@@ -64,25 +66,26 @@ class LLMClient:
             or os.environ.get("LLM_BASE_URL")
             or cfg.get("base_url", "http://localhost:8005/v1")
         )
-        self.api_key = (
-            api_key
-            or os.environ.get("LLM_API_KEY")
-            or cfg.get("api_key", "")
-        )
-        self.model = (
-            model
-            or os.environ.get("LLM_MODEL")
-            or cfg.get("model", "qwen")
-        )
+        self.api_key = api_key or os.environ.get("LONGCAT_API_KEY") or cfg.get("api_key", "")
+        self.model = model or os.environ.get("LLM_MODEL") or cfg.get("model", "qwen")
         self.max_tokens = max_tokens or cfg.get("max_tokens", 8192)
         self.temperature = temperature if temperature is not None else cfg.get("temperature", 0.7)
         self.timeout = timeout or cfg.get("timeout", 120)
+
+        logger.debug(
+            "LLMClient init: base_url={}, model={}, max_tokens={}, temperature={}, timeout={}",
+            self.base_url,
+            self.model,
+            self.max_tokens,
+            self.temperature,
+            self.timeout,
+        )
 
     def _load_config(self, path: str) -> dict:
         """加载 JSON 配置文件，返回 llm 段或空 dict"""
         if not os.path.exists(path):
             return {}
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             data = json.load(f)
         return data.get("llm", data)
 
@@ -132,8 +135,20 @@ class LLMClient:
             },
             timeout=self.timeout,
         )
+        logger.debug(
+            "LLM chat request: url={}, model={}, max_tokens={}, temp={}",
+            self.base_url,
+            self.model,
+            max_tokens or self.max_tokens,
+            temperature if temperature is not None else self.temperature,
+        )
         resp.raise_for_status()
         data = resp.json()
+        logger.debug(
+            "LLM chat response: finish_reason={}, usage={}",
+            data.get("choices", [{}])[0].get("finish_reason"),
+            data.get("usage"),
+        )
 
         choice = data["choices"][0]
         msg = choice["message"]
@@ -155,9 +170,32 @@ class LLMClient:
         temperature: Optional[float] = None,
     ) -> Generator[str, None, None]:
         """
-        流式聊天调用，逐 chunk yield 文本。
+        流式聊天调用，逐 chunk yield 文本（仅 content，不含 reasoning）。
 
-        对于推理模型（如 Qwen3），先 yield reasoning 内容，再 yield content。
+        推理模型（如 Qwen3 / LongCat-2.0）的 reasoning 字段被丢弃，只 yield 正式 content。
+        需要区分 reasoning/content 的场景请使用 chat_stream_with_role()。
+        """
+        for chunk, _is_reasoning in self.chat_stream_with_role(
+            user_message=user_message,
+            system=system,
+            messages=messages,
+            max_tokens=max_tokens,
+            temperature=temperature,
+        ):
+            yield chunk
+
+    def chat_stream_with_role(
+        self,
+        user_message: str,
+        system: Optional[str] = None,
+        messages: Optional[list] = None,
+        max_tokens: Optional[int] = None,
+        temperature: Optional[float] = None,
+    ) -> Generator[tuple, None, None]:
+        """
+        流式聊天调用，yield (text: str, is_reasoning: bool) 元组。
+
+        推理模型的 reasoning_content 与 content 分开产出，便于日志区分。
         """
         if messages is None:
             messages = []
@@ -183,6 +221,7 @@ class LLMClient:
             timeout=self.timeout,
             stream=True,
         )
+        logger.debug("LLM chat_stream request: url={}, model={}", self.base_url, self.model)
         resp.raise_for_status()
 
         for line in resp.iter_lines(decode_unicode=True):
@@ -190,17 +229,17 @@ class LLMClient:
                 continue
             data_str = line[6:]
             if data_str.strip() == "[DONE]":
+                logger.debug("LLM chat_stream: received [DONE]")
                 break
             try:
                 chunk = json.loads(data_str)
                 delta = chunk["choices"][0].get("delta", {})
-                # 推理内容
                 if delta.get("reasoning"):
-                    yield delta["reasoning"]
-                # 正式内容
+                    yield delta["reasoning"], True
                 if delta.get("content"):
-                    yield delta["content"]
+                    yield delta["content"], False
             except (json.JSONDecodeError, KeyError, IndexError):
+                logger.debug("LLM chat_stream: skipped malformed chunk")
                 continue
 
     def health_check(self) -> bool:
@@ -211,8 +250,13 @@ class LLMClient:
                 headers={"Authorization": f"Bearer {self.api_key}"},
                 timeout=5,
             )
-            return resp.status_code == 200
-        except Exception:
+            ok = resp.status_code == 200
+            logger.debug(
+                "LLM health_check: url={}, status={}, ok={}", self.base_url, resp.status_code, ok
+            )
+            return ok
+        except Exception as e:
+            logger.debug("LLM health_check failed: url={}, err={}", self.base_url, e)
             return False
 
     def list_models(self) -> list:
@@ -231,9 +275,7 @@ class LLMClient:
 
     def __repr__(self):
         return (
-            f"LLMClient(provider={self.model!r}, "
-            f"base_url={self.base_url!r}, "
-            f"model={self.model!r})"
+            f"LLMClient(provider={self.model!r}, base_url={self.base_url!r}, model={self.model!r})"
         )
 
 
@@ -242,7 +284,6 @@ class LLMClient:
 # ============================================================
 def main():
     import argparse
-    import sys
 
     parser = argparse.ArgumentParser(description="LLM Client — 测试本地 vLLM 或远程 API")
     parser.add_argument("prompt", nargs="?", help="用户消息")

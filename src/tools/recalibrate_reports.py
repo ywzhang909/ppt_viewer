@@ -6,19 +6,19 @@
 有界加法校准公式重算惩罚与调整分，替换旧校准段。
 """
 
+import glob
+import json
 import os
 import re
-import json
-import glob
 
-from .scoring_engine import (
-    extract_scores_from_json_or_markdown,
+from src.pipeline.generate_md_reports import ppt_to_text
+from src.pipeline.scoring_engine import (
+    _generate_calibration_section_v2,
     calculate_dynamic_penalties,
     calibrate_scores_v2,
-    _generate_calibration_section_v2,
+    extract_scores_from_json_or_markdown,
     slides_to_sections,
 )
-from .generate_md_reports import ppt_to_text
 
 # 项目根目录（src/ 的上一级）
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -28,23 +28,31 @@ REPORTS_DIR = os.path.join(PROJECT_ROOT, "reports")
 
 def extract_student_name(fname):
     name = fname.replace(".pptx", "")
-    name = re.sub(r'^\d{4}', '', name)
-    name = re.sub(r'学生中期汇报[-_]?', '', name)
-    name = re.sub(r'中期汇报[-_]?', '', name)
-    name = re.sub(r'\(\d+\)$', '', name)
+    name = re.sub(r"^\d{4}", "", name)
+    name = re.sub(r"学生中期汇报[-_]?", "", name)
+    name = re.sub(r"中期汇报[-_]?", "", name)
+    name = re.sub(r"\(\d+\)$", "", name)
     return name.strip()
 
 
 def main():
     import argparse
-    parser = argparse.ArgumentParser(description="离线重算报告 5.6 评分校准段（不调用 LLM）")
-    parser.add_argument("--students", "-s", nargs="*", help="指定学生姓名（部分匹配），不指定则处理全部")
+
+    parser = argparse.ArgumentParser(
+        description="离线重算报告 5.6 评分校准段（不调用 LLM）"
+    )
+    parser.add_argument(
+        "--students", "-s", nargs="*", help="指定学生姓名（部分匹配），不指定则处理全部"
+    )
     args = parser.parse_args()
 
-    with open(EXTRACTED_DATA, "r", encoding="utf-8") as f:
+    with open(EXTRACTED_DATA, encoding="utf-8") as f:
         all_data = json.load(f)
 
-    md_files = {os.path.basename(p): p for p in glob.glob(os.path.join(REPORTS_DIR, "*_辩论分析报告.md"))}
+    md_files = {
+        os.path.basename(p): p
+        for p in glob.glob(os.path.join(REPORTS_DIR, "*_辩论分析报告.md"))
+    }
 
     updated = 0
     skipped = []
@@ -52,7 +60,7 @@ def main():
         name = extract_student_name(fname)
         if args.students and not any(s in name for s in args.students):
             continue
-        safe_name = re.sub(r'[^\w\u4e00-\u9fa5]', '_', name)
+        safe_name = re.sub(r"[^\w\u4e00-\u9fa5]", "_", name)
         report_basename = f"{safe_name}_辩论分析报告.md"
         report_path = md_files.get(report_basename)
 
@@ -60,7 +68,7 @@ def main():
             skipped.append((name, "报告文件不存在"))
             continue
 
-        with open(report_path, "r", encoding="utf-8") as f:
+        with open(report_path, encoding="utf-8") as f:
             md_content = f.read()
 
         raw_scores = extract_scores_from_json_or_markdown(md_content)
@@ -91,9 +99,11 @@ def main():
             f"{d}:{result.penalties.get(d, 0):+.1f}"
             for d in ["novelty", "feasibility", "experimentable", "impact"]
         )
-        print(f"✅ {name:<8} 总分{result.total_score:>5.2f}({result.total_grade}) "
-              f"TRL{result.trl_evaluation.level if result.trl_evaluation else '?'} "
-              f"惩罚[{penalties_str}]")
+        print(
+            f"✅ {name:<8} 总分{result.total_score:>5.2f}({result.total_grade}) "
+            f"TRL{result.trl_evaluation.level if result.trl_evaluation else '?'} "
+            f"惩罚[{penalties_str}]"
+        )
         updated += 1
 
     print(f"\n更新: {updated} 份，跳过: {len(skipped)} 份")

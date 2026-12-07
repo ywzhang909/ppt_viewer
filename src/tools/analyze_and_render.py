@@ -30,8 +30,8 @@
 import argparse
 import json
 import os
-import sys
 import subprocess
+import sys
 
 # 项目根目录（src/ 的上一级）
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -128,20 +128,22 @@ ANALYSIS_USER_TEMPLATE = """\
 # 核心函数
 # ============================================================
 
+
 def load_config(config_path=None):
     """加载 LLM 配置"""
     path = config_path or DEFAULT_CONFIG
     if not os.path.exists(path):
         print(f"[WARN] 配置文件不存在: {path}", file=sys.stderr)
         return {}
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         return json.load(f)
 
 
 def get_llm_client(config_path=None):
     """获取 LLM 客户端实例"""
     try:
-        from .llm_client import LLMClient
+        from src.clients.llm_client import LLMClient
+
         return LLMClient(config_path=config_path or DEFAULT_CONFIG)
     except ImportError as e:
         print(f"[ERROR] 无法导入 llm_client: {e}", file=sys.stderr)
@@ -182,12 +184,17 @@ def call_llm_for_analysis(client, data):
         content_parts.append(f"### {att.get('title', '')}")
         # 去除 HTML 标签，只取文本
         import re
-        text = re.sub(r'<[^>]+>', ' ', att.get("content_html", ""))
-        text = re.sub(r'\s+', ' ', text).strip()
+
+        text = re.sub(r"<[^>]+>", " ", att.get("content_html", ""))
+        text = re.sub(r"\s+", " ", text).strip()
         if text:
             content_parts.append(text[:2000])  # 截断避免过长
 
-    content = "\n".join(content_parts) if content_parts else "暂无详细内容，请基于汇报人信息进行通用分析。"
+    content = (
+        "\n".join(content_parts)
+        if content_parts
+        else "暂无详细内容，请基于汇报人信息进行通用分析。"
+    )
 
     user_message = ANALYSIS_USER_TEMPLATE.format(
         reporter_info=reporter_info,
@@ -211,13 +218,13 @@ def call_llm_for_analysis(client, data):
     try:
         # 尝试从 markdown code block 中提取 JSON
         import re
-        json_match = re.search(r'```(?:json)?\s*\n?(.*?)\n?```', content_text, re.DOTALL)
-        if json_match:
-            analysis_data = json.loads(json_match.group(1))
-        else:
-            # 直接尝试解析
-            analysis_data = json.loads(content_text)
-        print(f"[OK] LLM 分析完成，tokens: {result['usage'].get('total_tokens', '?')}", file=sys.stderr)
+
+        json_match = re.search(r"```(?:json)?\s*\n?(.*?)\n?```", content_text, re.DOTALL)
+        analysis_data = json.loads(json_match.group(1)) if json_match else json.loads(content_text)
+        print(
+            f"[OK] LLM 分析完成，tokens: {result['usage'].get('total_tokens', '?')}",
+            file=sys.stderr,
+        )
         return analysis_data
     except json.JSONDecodeError as e:
         print(f"[WARN] LLM 返回非 JSON 格式: {e}", file=sys.stderr)
@@ -288,27 +295,19 @@ def render_to_pdf(data, output_path, preview=False, html_out=None):
 # CLI 入口
 # ============================================================
 
+
 def main():
-    parser = argparse.ArgumentParser(
-        description="中期汇报辩论分析 — LLM 辅助分析 + PDF 渲染"
-    )
+    parser = argparse.ArgumentParser(description="中期汇报辩论分析 — LLM 辅助分析 + PDF 渲染")
     parser.add_argument("--input", "-i", help="JSON 输入文件")
     parser.add_argument("--output", "-o", help="PDF 输出文件路径")
     parser.add_argument("--config", "-c", help="LLM 配置文件路径 (默认: llm_config.json)")
     parser.add_argument("--preview", action="store_true", help="仅输出 HTML 到 stdout")
     parser.add_argument("--html-out", help="输出 HTML 文件路径（不转 PDF）")
     parser.add_argument(
-        "--skip-analysis", action="store_true",
-        help="跳过 LLM 分析，直接使用输入 JSON 渲染"
+        "--skip-analysis", action="store_true", help="跳过 LLM 分析，直接使用输入 JSON 渲染"
     )
-    parser.add_argument(
-        "--test-llm", action="store_true",
-        help="测试 LLM 连接是否正常"
-    )
-    parser.add_argument(
-        "--list-models", action="store_true",
-        help="列出 LLM 可用模型"
-    )
+    parser.add_argument("--test-llm", action="store_true", help="测试 LLM 连接是否正常")
+    parser.add_argument("--list-models", action="store_true", help="列出 LLM 可用模型")
     parser.add_argument("--model", "-m", help="覆盖 LLM 模型名称")
     parser.add_argument("--base-url", help="覆盖 LLM API 地址")
     parser.add_argument("--api-key", help="覆盖 LLM API Key")
@@ -345,7 +344,7 @@ def main():
     if not args.input:
         parser.error("--input 是必需的（除非使用 --test-llm 或 --list-models）")
 
-    with open(args.input, "r", encoding="utf-8") as f:
+    with open(args.input, encoding="utf-8") as f:
         data = json.load(f)
 
     if not args.skip_analysis:
